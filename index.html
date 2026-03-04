@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>MediCare</title>
+    
+    <!-- PWA Setup -->
+    <link rel="manifest" href="manifest.json">
+    <meta name="theme-color" content="#0ea5e9">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    
+    <!-- Fonts -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link rel="stylesheet" href="index.css">
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Poppins:wght@500;600;700&display=swap" rel="stylesheet">
+
+</head>
+<body>
+
+    <header>
+        <div class="top-row">
+            <div class="brand">MediCare</div>
+            <button class="install-btn" id="installBtn">Install App</button>
+        </div>
+        <div class="greeting" id="greeting">Good Morning ☀️</div>
+    </header>
+
+    <main>
+        <!-- Add Medicine Section -->
+        <div class="add-card">
+            <div class="input-group">
+                <label>Medicine Name</label>
+                <input type="text" id="medName" class="input-field" placeholder="e.g. Amoxicillin">
+            </div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem;">
+                <div class="input-group">
+                    <label>Dosage</label>
+                    <input type="text" id="medDosage" class="input-field" placeholder="e.g. 1 pill">
+                </div>
+                <div class="input-group">
+                    <label>Time</label>
+                    <input type="time" id="medTime" class="input-field" required>
+                </div>
+            </div>
+            <button class="btn-add" onclick="addMedicine()">
+                <span>+ Add Medicine</span>
+            </button>
+        </div>
+
+        <!-- List Section -->
+        <h2>Your Schedule</h2>
+        <div id="medicineList" class="med-list">
+            <!-- Cards go here -->
+        </div>
+    </main>
+
+    <!-- Floating Bell -->
+    <button class="fab" id="toggleRemindersBtn" onclick="toggleReminders()">
+        🔔
+    </button>
+
+    <!-- Toast Notification -->
+    <div class="toast" id="toast">
+        <span>✅</span> <span id="toastMsg">Action Successful</span>
+    </div>
+
+    <!-- Notification Modal -->
+    <div class="modal-overlay" id="notificationModal">
+        <div class="modal">
+            <span class="modal-icon">🔔</span>
+            <h3>Stay on Track</h3>
+            <p>We'd love to remind you when it's time to take your medicine. Allow notifications?</p>
+            <div class="modal-btn-group">
+                <button class="modal-btn btn-modal-secondary" onclick="closeModal()">Later</button>
+                <button class="modal-btn btn-modal-primary" onclick="enableNotifications()">Enable</button>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // Logic & State
+        let medicines = JSON.parse(localStorage.getItem('medicines')) || [];
+        let remindersActive = false;
+        let notifiedThisSession = [];
+        let deferredPrompt;
+
+        // Greeting Logic
+        const hour = new Date().getHours();
+        const greetingEl = document.getElementById('greeting');
+        if (hour < 12) greetingEl.innerText = "Good Morning ☀️";
+        else if (hour < 18) greetingEl.innerText = "Good Afternoon 🌤️";
+        else greetingEl.innerText = "Good Evening 🌙";
+
+        // PWA Install
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            document.getElementById('installBtn').style.display = 'block';
+        });
+
+        document.getElementById('installBtn').addEventListener('click', async () => {
+            if (deferredPrompt) {
+                deferredPrompt.prompt();
+                const { outcome } = await deferredPrompt.userChoice;
+                deferredPrompt = null;
+            }
+        });
+
+        if ('serviceWorker' in navigator) {
+            navigator.serviceWorker.register('service-worker.js');
+        }
+
+        // Core Functions
+        function init() {
+            checkDailyReset();
+            render();
+            setInterval(checkTime, 1000);
+        }
+
+        function checkDailyReset() {
+            const today = new Date().toDateString();
+            if (localStorage.getItem('lastDate') !== today) {
+                medicines.forEach(m => m.taken = false);
+                save();
+                localStorage.setItem('lastDate', today);
+            }
+        }
+
+        function save() {
+            localStorage.setItem('medicines', JSON.stringify(medicines));
+        }
+
+        function addMedicine() {
+            const nameIn = document.getElementById('medName');
+            const doseIn = document.getElementById('medDosage');
+            const timeIn = document.getElementById('medTime');
+
+            if (!nameIn.value || !timeIn.value) {
+                showToast("Please enter name and time", true);
+                return;
+            }
+
+            const med = {
+                id: Date.now(),
+                name: nameIn.value,
+                dosage: doseIn.value,
+                time: timeIn.value,
+                taken: false
+            };
+
+            medicines.push(med);
+            medicines.sort((a, b) => a.time.localeCompare(b.time));
+            save();
+            render();
+            
+            // Clear inputs
+            nameIn.value = '';
+            doseIn.value = '';
+            showToast("Medicine Added");
+        }
+
+        function toggleTake(id) {
+            const m = medicines.find(x => x.id === id);
+            if (m) {
+                m.taken = !m.taken;
+                save();
+                render();
+            }
+        }
+
+        function deleteMed(id) {
+            if(confirm("Remove this medicine?")) {
+                medicines = medicines.filter(x => x.id !== id);
+                save();
+                render();
+                showToast("Removed");
+            }
+        }
+
+        function render() {
+            const list = document.getElementById('medicineList');
+            list.innerHTML = '';
+
+            if(medicines.length === 0) {
+                list.innerHTML = `
+                    <div style="text-align:center; padding: 3rem; color: var(--text-gray);">
+                        <div style="font-size: 3rem; margin-bottom:1rem; opacity:0.5;">💊</div>
+                        <p>No medicines scheduled yet.</p>
+                    </div>`;
+                return;
+            }
+
+            medicines.forEach(m => {
+                const [h, min] = m.time.split(':');
+                const dateObj = new Date();
+                dateObj.setHours(h, min);
+                
+                const timeStr = dateObj.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+                const ampm = dateObj.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }).split(' ')[1];
+
+                const card = document.createElement('div');
+                card.className = `med-card ${m.taken ? 'taken' : ''}`;
+                card.innerHTML = `
+                    <div class="time-badge">
+                        ${timeStr.split(' ')[0]}
+                        <span>${ampm}</span>
+                    </div>
+                    <div class="med-info">
+                        <div class="med-name" style="${m.taken ? 'text-decoration:line-through; color:#94a3b8;' : ''}">${m.name}</div>
+                        <div class="med-dosage">${m.dosage || 'No dosage'}</div>
+                    </div>
+                    <div>
+                        <button class="btn-action btn-check" onclick="toggleTake(${m.id})">
+                            ${m.taken ? '✓' : ''}
+                        </button>
+                        <button class="btn-action btn-delete" onclick="deleteMed(${m.id})">
+                            ✕
+                        </button>
+                    </div>
+                `;
+                list.appendChild(card);
+            });
+        }
+
+        // Notification System
+        function toggleReminders() {
+            if (!remindersActive) {
+                if (Notification.permission === "granted") {
+                    startReminders();
+                } else if (Notification.permission !== "denied") {
+                    document.getElementById('notificationModal').classList.add('active');
+                } else {
+                    showToast("Notifications blocked", true);
+                }
+            } else {
+                stopReminders();
+            }
+        }
+
+        function enableNotifications() {
+            Notification.requestPermission().then(p => {
+                document.getElementById('notificationModal').classList.remove('active');
+                if(p === "granted") startReminders();
+            });
+        }
+
+        function closeModal() {
+            document.getElementById('notificationModal').classList.remove('active');
+        }
+
+        function startReminders() {
+            remindersActive = true;
+            document.getElementById('toggleRemindersBtn').classList.add('active');
+            showToast("Reminders Active 🔔");
+        }
+
+        function stopReminders() {
+            remindersActive = false;
+            document.getElementById('toggleRemindersBtn').classList.remove('active');
+            showToast("Reminders Paused");
+        }
+
+        function checkTime() {
+            if(!remindersActive) return;
+            const now = new Date();
+            const timeStr = now.toTimeString().substr(0,5);
+            if(now.getSeconds() > 5) return; 
+
+            medicines.forEach(m => {
+                if(m.time === timeStr && !m.taken && !notifiedThisSession.includes(m.id)) {
+                    notifiedThisSession.push(m.id);
+                    new Notification("Time for Medicine!", { body: `Don't forget: ${m.name}` });
+                    showToast(`⏰ Time for ${m.name}`);
+                    try { new Audio('https://assets.mixkit.co/active_storage/sfx/2869/2869-preview.mp3').play(); } catch(e){}
+                }
+            });
+        }
+
+        setInterval(() => notifiedThisSession = [], 60000);
+
+        function showToast(msg, isError = false) {
+            const t = document.getElementById('toast');
+            const tm = document.getElementById('toastMsg');
+            tm.innerText = msg;
+            t.style.background = isError ? '#ef4444' : '#1e293b';
+            t.querySelector('span').innerText = isError ? '⚠️' : '✅';
+            t.classList.add('show');
+            setTimeout(() => t.classList.remove('show'), 3000);
+        }
+
+        init();
+    </script>
+</body>
+</html>
